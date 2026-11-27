@@ -1,0 +1,2 @@
+discord.py-self
+discord-native-voice
