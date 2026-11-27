@@ -1,2 +1,2 @@
-discord.py-self
-discord-native-voice==0.1.1
+discord.py-self==2.1.0
+discord-native-voice==0.1.0
