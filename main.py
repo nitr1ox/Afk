@@ -1,4 +1,4 @@
-import os, subprocess, threading
+import os, subprocess, threading, traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import discord
@@ -20,7 +20,8 @@ threading.Thread(
     daemon=True,
 ).start()
 
-client = discord.Client()
+intents = discord.Intents.default()
+client = discord.Client(intents=intents)
 state = {"stream": None}
 
 def make_placeholder():
@@ -39,32 +40,47 @@ def source():
         VIDEO, "H264", width=WIDTH, height=HEIGHT, fps=FPS, bitrate=BITRATE,
     )
 
-@client.event
-async def on_ready():
-    print(f"Connecté : {client.user}")
-    make_placeholder()
-    keep_online.start()
-    voice_loop.start()
-
-@tasks.loop(minutes=5)
-async def keep_online():
-    await client.change_presence(status=discord.Status.online)
+def ensure_stream(vc):
+    """(Re)crée le StreamClient et relance la lecture si besoin."""
+    if state["stream"] is None:
+        # create_stream est async
+        return None
+    return state["stream"]
 
 @tasks.loop(seconds=30)
 async def voice_loop():
     channel = client.get_channel(CHANNEL_ID)
-    if channel is None:
+    if channel is None or channel.guild is None:
         return
+
     vc = discord.utils.get(client.voice_clients, guild=channel.guild)
+
+    # 3. purge l'état si la connexion est morte
+    if vc is not None and not vc.is_connected():
+        state["stream"] = None
+        vc = None
+
     try:
-        if vc is None or not vc.is_connected():
+        if vc is None:
             vc = await channel.connect(cls=VoiceClient)
+            state["stream"] = None
+
+        if state["stream"] is None:
             state["stream"] = await vc.create_stream(cls=StreamClient)
+
+        # 2. rejoue quand le clip est terminé
+        if not state["stream"].is_playing():
             state["stream"].play(source())
-        elif state["stream"] is None:
-            state["stream"] = await vc.create_stream(cls=StreamClient)
-            state["stream"].play(source())
-    except Exception as e:
-        print(f"Voix : {e}")
+    except Exception:
+        traceback.print_exc()          # 4.
+        state["stream"] = None
+
+@client.event
+async def on_ready():
+    print(f"Connecté : {client.user}")
+    make_placeholder()
+    await client.change_presence(status=discord.Status.online)
+    if not voice_loop.is_running():    # 1.
+        voice_loop.start()
 
 client.run(os.environ["TOKEN"], reconnect=True)
